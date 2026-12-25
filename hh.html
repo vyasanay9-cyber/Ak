@@ -1,0 +1,299 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  BookOpen, FlaskConical, Globe2, Calculator, PenLine, Newspaper, Brain, Leaf,
+  CheckCircle2, Circle, Search, Plus, Trash2, Target, Flame, Clock, CalendarDays,
+  TrendingUp, Star, ChevronDown, ChevronRight, X, Shield, Award,
+  Lightbulb, ListChecks, Eye, EyeOff, Layers, Crosshair
+} from "lucide-react";
+
+type SubTopic = { id: number; topicId: number; title: string; status: string; importance: string; sortOrder: number };
+type Topic = { id: number; subjectId: number; title: string; status: string; importance: string; expectedQs: string; pyqNote: string; sortOrder: number; subTopics: SubTopic[] };
+type Subject = { id: number; name: string; shortName: string; exam: string; color: string; icon: string; sortOrder: number; topics: Topic[] };
+
+const ICONS: Record<string, any> = { book: BookOpen, flask: FlaskConical, globe: Globe2, calculator: Calculator, pen: PenLine, newspaper: Newspaper, brain: Brain, leaf: Leaf };
+
+const IMP_META: Record<string, { label: string; bg: string; text: string; dot: string }> = {
+  must: { label: "MUST DO", bg: "bg-red-600", text: "text-red-700", dot: "bg-red-600" },
+  good: { label: "GOOD TO DO", bg: "bg-amber-500", text: "text-amber-700", dot: "bg-amber-500" },
+  low: { label: "LOW PRIORITY", bg: "bg-slate-400", text: "text-slate-500", dot: "bg-slate-400" },
+};
+
+function daysLeft() {
+  const target = new Date("2027-04-11T09:00:00");
+  const now = new Date();
+  return Math.max(0, Math.ceil((target.getTime() - now.getTime()) / 86400000));
+}
+
+export default function Home() {
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"overview" | "board" | "pyq" | "add">("overview");
+  const [focus, setFocus] = useState<"all" | "cds" | "afcat">("all");
+  const [search, setSearch] = useState("");
+  const [impFilter, setImpFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [openSubjects, setOpenSubjects] = useState<Record<number, boolean>>({ 1: true });
+  const [openTopics, setOpenTopics] = useState<Record<number, boolean>>({});
+  const [subInputs, setSubInputs] = useState<Record<number, string>>({});
+  const [showLow, setShowLow] = useState(false);
+
+  // add forms
+  const [newSubject, setNewSubject] = useState({ name: "", shortName: "", exam: "CDS", color: "#1a3a2a" });
+  const [newTopic, setNewTopic] = useState({ subjectId: "", title: "", importance: "good", expectedQs: "", pyqNote: "" });
+  const [subForm, setSubForm] = useState({ subjectId: "", topicId: "", title: "", importance: "good" });
+  const [toast, setToast] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    const r = await fetch("/api/subjects");
+    const j = await r.json();
+    setSubjects(j.subjects || []);
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+
+  const showToast = (m: string) => { setToast(m); setTimeout(() => setToast(""), 2600); };
+
+  // ---- FOCUS FILTER: CDS / AFCAT / BOTH ----
+  const visibleSubjects = useMemo(() => {
+    if (focus === "all") return subjects;
+    const key = focus === "cds" ? "CDS" : "AFCAT";
+    return subjects.filter(s => s.exam.toUpperCase().includes(key));
+  }, [subjects, focus]);
+
+  const allTopics = useMemo(() => visibleSubjects.flatMap(s => s.topics.map(t => ({ ...t, subject: s }))), [visibleSubjects]);
+  const total = allTopics.length;
+  const done = allTopics.filter(t => t.status === "done").length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const must = allTopics.filter(t => t.importance === "must");
+  const mustDone = must.filter(t => t.status === "done").length;
+  const good = allTopics.filter(t => t.importance === "good");
+  const goodDone = good.filter(t => t.status === "done").length;
+  const low = allTopics.filter(t => t.importance === "low");
+  const lowDone = low.filter(t => t.status === "done").length;
+  const focusLabel = focus === "all" ? "BOTH EXAMS" : focus === "cds" ? "CDS ONLY" : "AFCAT ONLY";
+
+  const toggle = async (t: Topic) => {
+    const next = t.status === "done" ? "pending" : "done";
+    await fetch("/api/topics", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id, status: next }) });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(x => x.id === t.id ? { ...x, status: next } : x) })));
+    showToast(next === "done" ? `✓ Done: ${t.title}` : `↩ Pending: ${t.title}`);
+  };
+
+  const changeImp = async (t: Topic, imp: string) => {
+    await fetch("/api/topics", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id, importance: imp }) });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(x => x.id === t.id ? { ...x, importance: imp } : x) })));
+    showToast(`Importance → ${IMP_META[imp].label}`);
+  };
+
+  // ---- SUB-TOPIC handlers ----
+  const toggleSub = async (st: SubTopic) => {
+    const next = st.status === "done" ? "pending" : "done";
+    await fetch("/api/subtopics", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: st.id, status: next }) });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(t => t.id === st.topicId ? { ...t, subTopics: t.subTopics.map(x => x.id === st.id ? { ...x, status: next } : x) } : t) })));
+  };
+  const changeSubImp = async (st: SubTopic, imp: string) => {
+    await fetch("/api/subtopics", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: st.id, importance: imp }) });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(t => t.id === st.topicId ? { ...t, subTopics: t.subTopics.map(x => x.id === st.id ? { ...x, importance: imp } : x) } : t) })));
+  };
+  const delSub = async (st: SubTopic) => {
+    await fetch(`/api/subtopics?id=${st.id}`, { method: "DELETE" });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(t => t.id === st.topicId ? { ...t, subTopics: t.subTopics.filter(x => x.id !== st.id) } : t) })));
+  };
+  const addSubInline = async (e: React.FormEvent, topicId: number) => {
+    e.preventDefault();
+    const title = (subInputs[topicId] || "").trim();
+    if (!title) return;
+    const r = await fetch("/api/subtopics", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topicId, title, importance: "good" }) });
+    const j = await r.json();
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(t => t.id === topicId ? { ...t, subTopics: [...t.subTopics, j.subTopic] } : t) })));
+    setSubInputs(p => ({ ...p, [topicId]: "" }));
+    showToast(`Sub-topic added ✓`);
+  };
+
+  const delTopic = async (id: number) => {
+    if (!confirm("Delete this topic and its sub-topics?")) return;
+    await fetch(`/api/topics?id=${id}`, { method: "DELETE" });
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.filter(x => x.id !== id) })));
+  };
+
+  const delSubject = async (id: number) => {
+    if (!confirm("Delete this subject and all its topics?")) return;
+    await fetch(`/api/subjects?id=${id}`, { method: "DELETE" });
+    setSubjects(prev => prev.filter(s => s.id !== id));
+  };
+
+  const addSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSubject.name.trim()) return;
+    const r = await fetch("/api/subjects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newSubject) });
+    const j = await r.json();
+    setSubjects(prev => [...prev, { ...j.subject, topics: [] }]);
+    setNewSubject({ name: "", shortName: "", exam: "CDS", color: "#1a3a2a" });
+    showToast("Subject added ✓");
+  };
+
+  const addTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTopic.subjectId || !newTopic.title.trim()) return;
+    const r = await fetch("/api/topics", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...newTopic, subjectId: Number(newTopic.subjectId) }) });
+    const j = await r.json();
+    setSubjects(prev => prev.map(s => s.id === Number(newTopic.subjectId) ? { ...s, topics: [...s.topics, { ...j.topic, subTopics: [] }] } : s));
+    setNewTopic({ subjectId: newTopic.subjectId, title: "", importance: "good", expectedQs: "", pyqNote: "" });
+    showToast("Topic added ✓");
+  };
+
+  const addSubTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subForm.topicId || !subForm.title.trim()) return;
+    const r = await fetch("/api/subtopics", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topicId: Number(subForm.topicId), title: subForm.title, importance: subForm.importance }) });
+    const j = await r.json();
+    const tid = Number(subForm.topicId);
+    setSubjects(prev => prev.map(s => ({ ...s, topics: s.topics.map(t => t.id === tid ? { ...t, subTopics: [...t.subTopics, j.subTopic] } : t) })));
+    setSubForm({ subjectId: subForm.subjectId, topicId: subForm.topicId, title: "", importance: "good" });
+    showToast("Sub-topic added ✓");
+  };
+
+  const quickAddSubject = async (name: string, shortName: string) => {
+    const r = await fetch("/api/subjects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, shortName, exam: "CDS", color: "#1a3a2a" }) });
+    const j = await r.json();
+    setSubjects(prev => [...prev, { ...j.subject, topics: [] }]);
+    showToast(`${name} added ✓`);
+  };
+
+  const filteredSubjects = useMemo(() => {
+    return visibleSubjects.map(s => ({
+      ...s,
+      topics: s.topics.filter(t => {
+        if (search && !t.title.toLowerCase().includes(search.toLowerCase()) && !s.name.toLowerCase().includes(search.toLowerCase())) return false;
+        if (impFilter !== "all" && t.importance !== impFilter) return false;
+        if (statusFilter !== "all" && t.status !== statusFilter) return false;
+        return true;
+      })
+    })).filter(s => s.topics.length > 0 || (!search && impFilter === "all" && statusFilter === "all"));
+  }, [visibleSubjects, search, impFilter, statusFilter]);
+
+  const nextUp = useMemo(() => {
+    const pctTopic = allTopics.find(t => t.title.includes("Percentage — Class 1"));
+    const list: any[] = [];
+    if (pctTopic && pctTopic.status === "pending") list.push(pctTopic);
+    visibleSubjects.forEach(s => {
+      const p = s.topics.find(t => t.status === "pending" && t.importance === "must");
+      if (p && !list.find(x => x.id === p.id)) list.push({ ...p, subject: s });
+    });
+    return list.slice(0, 6);
+  }, [visibleSubjects, allTopics]);
+
+  const cdsCount = subjects.filter(s => s.exam.toUpperCase().includes("CDS")).length;
+  const afcatCount = subjects.filter(s => s.exam.toUpperCase().includes("AFCAT")).length;
+
+  if (loading) return <div className="min-h-screen bg-[#0f1f16] text-white grid place-items-center"><div className="text-center"><Shield className="w-10 h-10 mx-auto animate-pulse" /><p className="mt-3 text-sm tracking-widest">LOADING MASTER RECORD…</p></div></div>;
+
+  return (
+    <div className="min-h-screen bg-[#f4f1e8] text-slate-900 font-sans">
+      {/* HEADER */}
+      <header className="bg-[#0f1f16] text-white sticky top-0 z-40 shadow-lg">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3 justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 bg-amber-400 rounded-lg grid place-items-center text-[#0f1f16] font-black text-lg">CDS</div>
+            <div>
+              <h1 className="font-black leading-none text-lg tracking-tight">MASTER SUBJECT RECORD</h1>
+              <p className="text-[11px] text-emerald-200/80 tracking-widest">CDS + AFCAT • 2022–2026 PYQ ANALYSIS • DAY 10 BOARD</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="bg-white/10 rounded-lg px-3 py-1.5 text-center"><p className="text-[10px] tracking-widest text-emerald-200">EXAM</p><p className="font-bold text-sm">11 Apr 2027</p></div>
+            <div className="bg-amber-400 text-[#0f1f16] rounded-lg px-3 py-1.5 text-center"><p className="text-[10px] tracking-widest font-bold">DAYS LEFT</p><p className="font-black text-sm">{daysLeft()} days</p></div>
+            <div className="bg-white/10 rounded-lg px-3 py-1.5 text-center"><p className="text-[10px] tracking-widest text-emerald-200">PROGRESS</p><p className="font-bold text-sm">{done}/{total} • {pct}%</p></div>
+          </div>
+        </div>
+        <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center gap-2">
+          <nav className="flex gap-1 overflow-x-auto">
+            {([["overview", "Overview", Target], ["board", "Subject Board", ListChecks], ["pyq", "PYQ Priorities", TrendingUp], ["add", "Add More", Plus]] as const).map(([k, label, Icon]) => (
+              <button key={k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold whitespace-nowrap border-b-2 ${tab === k ? "border-amber-400 text-amber-300 bg-white/5" : "border-transparent text-white/70 hover:text-white"}`}>
+                <Icon className="w-4 h-4" />{label}
+              </button>
+            ))}
+          </nav>
+          {/* FOCUS SWITCHER */}
+          <div className="ml-auto flex items-center gap-1 bg-white/10 rounded-full p-1">
+            <Crosshair className="w-4 h-4 ml-2 text-amber-300" />
+            {([["all", `BOTH (${subjects.length})`], ["cds", `CDS (${cdsCount})`], ["afcat", `AFCAT (${afcatCount})`]] as const).map(([v, l]) => (
+              <button key={v} onClick={() => setFocus(v)} className={`px-3 py-1.5 rounded-full text-xs font-black whitespace-nowrap ${focus === v ? "bg-amber-400 text-[#0f1f16]" : "text-white/70 hover:text-white"}`}>{l}</button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {toast && <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-[#0f1f16] text-white px-5 py-3 rounded-full shadow-2xl text-sm font-bold">{toast}</div>}
+
+      <main className="max-w-7xl mx-auto px-4 py-6">
+        {tab === "overview" && (
+          <div className="space-y-6">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-black text-xl">📍 Focus: <span className="text-emerald-800">{focusLabel}</span></h2>
+              <span className="text-xs bg-[#0f1f16] text-amber-300 font-bold px-3 py-1 rounded-full">{visibleSubjects.length} tracks • {total} classes • {done} done</span>
+            </div>
+            {/* HERO STATS */}
+            <div className="grid md:grid-cols-4 gap-4">
+              <div className="bg-[#0f1f16] text-white rounded-2xl p-5 md:col-span-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs tracking-widest text-emerald-300 font-bold">OVERALL ({focusLabel})</p>
+                  <Flame className="w-5 h-5 text-amber-400" />
+                </div>
+                <p className="text-4xl font-black mt-2">{done}<span className="text-white/40 text-2xl">/{total}</span></p>
+                <p className="text-sm text-white/70">{pct}% complete • {total - done} remaining</p>
+                <div className="h-2.5 bg-white/15 rounded-full mt-3 overflow-hidden"><div className="h-full bg-amber-400 rounded-full" style={{ width: `${pct}%` }} /></div>
+                <p className="text-[11px] mt-2 text-amber-300 font-bold">★ Next: Percentage Class 1 (Day 10 board)</p>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border-2 border-red-200">
+                <p className="text-xs tracking-widest font-black text-red-600 flex items-center gap-1"><span className="w-2.5 h-2.5 bg-red-600 rounded-full inline-block" /> MUST DO</p>
+                <p className="text-3xl font-black mt-1">{mustDone}<span className="text-slate-400 text-xl">/{must.length}</span></p>
+                <div className="h-2 bg-red-100 rounded-full mt-2 overflow-hidden"><div className="h-full bg-red-600" style={{ width: `${must.length ? (mustDone / must.length) * 100 : 0}%` }} /></div>
+                <p className="text-xs text-slate-500 mt-2">~98/120 English + ~65/120 GK • Do these first</p>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border-2 border-amber-200">
+                <p className="text-xs tracking-widest font-black text-amber-600 flex items-center gap-1"><span className="w-2.5 h-2.5 bg-amber-500 rounded-full inline-block" /> GOOD TO DO</p>
+                <p className="text-3xl font-black mt-1">{goodDone}<span className="text-slate-400 text-xl">/{good.length}</span></p>
+                <div className="h-2 bg-amber-100 rounded-full mt-2 overflow-hidden"><div className="h-full bg-amber-500" style={{ width: `${good.length ? (goodDone / good.length) * 100 : 0}%` }} /></div>
+                <p className="text-xs text-slate-500 mt-2">~8/120 English + ~39/120 GK • After must-do</p>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border-2 border-slate-200">
+                <p className="text-xs tracking-widest font-black text-slate-500 flex items-center gap-1"><span className="w-2.5 h-2.5 bg-slate-400 rounded-full inline-block" /> LOW PRIORITY</p>
+                <p className="text-3xl font-black mt-1">{lowDone}<span className="text-slate-400 text-xl">/{low.length}</span></p>
+                <div className="h-2 bg-slate-100 rounded-full mt-2 overflow-hidden"><div className="h-full bg-slate-400" style={{ width: `${low.length ? (lowDone / low.length) * 100 : 0}%` }} /></div>
+                <p className="text-xs text-slate-500 mt-2">~14/120 English + ~16/120 GK • Leave for last</p>
+              </div>
+            </div>
+
+            {/* NEXT UP + SCOREBOARD */}
+            <div className="grid lg:grid-cols-5 gap-4">
+              <div className="lg:col-span-3 bg-white rounded-2xl border p-5">
+                <h2 className="font-black flex items-center gap-2"><Target className="w-5 h-5 text-red-600" /> NEXT UP — MOVE NOW</h2>
+                <p className="text-xs text-slate-500 mt-1">First pending MUST-DO in each track. Percentage Class 1 is your Day 10 board.</p>
+                <div className="mt-4 space-y-2">
+                  {nextUp.map((t: any) => (
+                    <div key={t.id} className="flex items-center gap-3 bg-[#f4f1e8] rounded-xl px-3 py-2.5">
+                      <button onClick={() => toggle(t)} className="shrink-0"><Circle className="w-6 h-6 text-slate-400" /></button>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm truncate">{t.title}</p>
+                        <p className="text-[11px] text-slate-500">{t.subject?.name || t.subjectId} • {t.pyqNote}</p>
+                      </div>
+                      <span className="text-[10px] font-black bg-red-600 text-white px-2 py-1 rounded-full shrink-0">MUST DO</span>
+                    </div>
+                  ))}
+                  {nextUp.length === 0 && <p className="text-sm text-emerald-700 font-bold">🎉 All must-do complete in this focus!</p>}
+                </div>
+                <div className="mt-4 bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs leading-relaxed">
+                  <b>⚠ Day 10 reminder:</b> You still owe answers on the 5 morning retrieval questions from Day 10. Every day: <b>30 min vocabulary</b> (A2Z booklet) + <b>15 min news</b>. 120 Qs in 2 hrs = 1/min — answer known first, then doubtful.
+                </div>
+              </div>
+
+              <div className="lg:col-span-2 bg-white rounded-2xl border p-5">
+                <h2 className="font-black flex items-center gap-2"><Award className="w-5 h-5 text-amber-600" /> SCOREBOARD — {focusLabel}</h2>
+                <div className="mt-3 space-y-2">
+                  {visibleSubjects.map(s => {
+                    const d = s.topics.filter(t => t.status === "done").length;
+     
